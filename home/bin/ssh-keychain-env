@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+command -v keychain >/dev/null 2>&1 || {
+  printf 'ssh-keychain-env: keychain is required\n' >&2
+  exit 1
+}
+
+keys=()
+for key in "$HOME"/.ssh/id_*; do
+  [ -f "$key" ] || continue
+  case "$key" in
+    *.pub) continue ;;
+  esac
+  keys+=("$key")
+done
+
+# Emit Bourne-compatible SSH_AUTH_SOCK/SSH_AGENT_PID exports for callers to eval.
+exec keychain --eval --agents ssh --timeout "${KEYCHAIN_TIMEOUT_MINUTES:-480}" --quiet "${keys[@]}"

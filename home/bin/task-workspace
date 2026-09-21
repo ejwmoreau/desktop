@@ -33,6 +33,13 @@ require_command() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
+ensure_ssh_keychain() {
+  local keychain_env_script
+  keychain_env_script="$(dirname "$SCRIPT_PATH")/ssh-keychain-env"
+  [ -x "$keychain_env_script" ] || fail "shared keychain script is not executable: $keychain_env_script"
+  eval "$("$keychain_env_script")"
+}
+
 resolve_rovo_bin() {
   local candidate
   if [ -n "${TASK_ROVO_BIN:-}" ]; then
@@ -74,8 +81,38 @@ slugify() {
     cut -c1-48
 }
 
-state_file_for() {
+task_id_for() {
+  local ticket="$1" repository="$2"
+  printf '%s--%s' "$ticket" "$(slugify "$repository")"
+}
+
+state_file_for_id() {
   printf '%s/%s.json' "$ACTIVE_DIR" "$(slugify "$1")"
+}
+
+find_state_file_by_id() {
+  local id="$1" file
+  for file in "$ACTIVE_DIR"/*.json; do
+    [ -e "$file" ] || continue
+    [ "$(state_value "$file" '.id')" = "$id" ] && {
+      printf '%s' "$file"
+      return 0
+    }
+  done
+  return 1
+}
+
+find_state_file_by_ticket_and_repo() {
+  local ticket="$1" repository="$2" file
+  for file in "$ACTIVE_DIR"/*.json; do
+    [ -e "$file" ] || continue
+    if jq -e --arg ticket "$ticket" --arg repository "$repository" \
+      '.ticket == $ticket and (.repo_name // "no-repo") == $repository' "$file" >/dev/null; then
+      printf '%s' "$file"
+      return 0
+    fi
+  done
+  return 1
 }
 
 state_value() {
@@ -114,8 +151,8 @@ update_session_id_from_receipt() {
 run_rovo() {
   local id="${1:?task id is required}"
   local state_file receipt session_id rovo_bin temp
-  state_file="$(state_file_for "$id")"
-  [ -f "$state_file" ] || fail "no active task named $id"
+  state_file="$(find_state_file_by_id "$id" || true)"
+  [ -n "$state_file" ] || fail "no active task named $id"
   receipt="$(state_value "$state_file" '.rovo_receipt')"
   session_id="$(state_value "$state_file" '.rovo_session_id')"
   rovo_bin="$(state_value "$state_file" '.rovo_bin')"
@@ -278,6 +315,9 @@ open_kitty_workspace() {
   id="$(state_value "$state_file" '.id')"
   tab_title="$(state_value "$state_file" '.tab_title')"
   cwd="$(state_value "$state_file" '.worktree // .repo // .cwd')"
+  if [ -n "$(state_value "$state_file" '.repo')" ]; then
+    ensure_ssh_keychain
+  fi
   rovo_bin="$(state_value "$state_file" '.rovo_bin')"
   if [ -z "$rovo_bin" ] || [ ! -x "$rovo_bin" ]; then
     rovo_bin="$(resolve_rovo_bin)"
@@ -298,9 +338,11 @@ open_kitty_workspace() {
   rovo_window="$(kitty @ launch --type=tab --hold --tab-title "$tab_title" --title "Rovo — $tab_title" \
     --cwd "$cwd" --var "task_workspace_id=$id" --env "TASK_WORKSPACE_ID=$id" \
     --env "PATH=$PATH" --env "TASK_ROVO_BIN=$rovo_bin" \
+    --env "SSH_AUTH_SOCK=${SSH_AUTH_SOCK:-}" --env "SSH_AGENT_PID=${SSH_AGENT_PID:-}" \
     "$SCRIPT_PATH" rovo "$id")"
   kitty @ launch --type=window --match "id:$rovo_window" --location=after --keep-focus \
     --title "Shell — $tab_title" --cwd "$cwd" --var "task_workspace_id=$id" \
+    --env "SSH_AUTH_SOCK=${SSH_AUTH_SOCK:-}" --env "SSH_AGENT_PID=${SSH_AGENT_PID:-}" \
     "${SHELL:-/bin/zsh}" -l >/dev/null
   kitty @ goto-layout --match "var:task_workspace_id=$id" horizontal
   printf 'Opened Kitty tab: %s\n' "$tab_title"
@@ -321,48 +363,51 @@ start_task() {
   done
 
   if [ -z "$ticket" ]; then
-    printf 'Jira ticket: '
-    IFS= read -r ticket
+    IFS= read -r -e -p 'Jira ticket: ' ticket
   fi
   ticket="$(normalize_ticket "$ticket")"
   printf '%s' "$ticket" | grep -Eq '^[A-Z][A-Z0-9]+-[0-9]+$' || fail "expected a Jira key such as PROJ-123"
 
-  id="$ticket"
-  state_file="$(state_file_for "$id")"
-  if [ -f "$state_file" ]; then
-    printf 'Task %s is already active at %s; resuming it.\n' "$id" \
-      "$(state_value "$state_file" '.worktree // .cwd')"
-    if [ -n "$repo" ]; then
-      printf 'The supplied repository does not replace an active task. Run task-finish %s, then start it again.\n' "$id" >&2
-    fi
-    open_kitty_workspace "$state_file"
-    close_launcher_window "$close_launcher" "$launcher_window_id"
-    return
-  fi
-
   if [ -z "$title" ] && [ -t 0 ]; then
-    printf 'Brief title (optional): '
-    IFS= read -r title
+    IFS= read -r -e -p 'Brief title (optional): ' title
   fi
   if [ -z "$repo" ] && [ -t 0 ]; then
     repo="$(choose_repo || true)"
   fi
   repo="$(resolve_repo "$repo")"
+  source_repo=""
+  repo_name="no-repo"
+  if [ -n "$repo" ]; then
+    ensure_ssh_keychain
+    source_repo="$repo"
+    repo_name="$(repository_name_from_origin "$source_repo")"
+  fi
+
+  id="$(task_id_for "$ticket" "$repo_name")"
+  state_file="$(find_state_file_by_id "$id" || true)"
+  if [ -z "$state_file" ]; then
+    state_file="$(find_state_file_by_ticket_and_repo "$ticket" "$repo_name" || true)"
+  fi
+  if [ -n "$state_file" ]; then
+    printf 'Task %s is already active for %s at %s; resuming it.\n' "$ticket" "$repo_name" \
+      "$(state_value "$state_file" '.worktree // .cwd')"
+    open_kitty_workspace "$state_file"
+    close_launcher_window "$close_launcher" "$launcher_window_id"
+    return
+  fi
+  state_file="$(state_file_for_id "$id")"
 
   rovo_bin="$(resolve_rovo_bin)"
 
   branch_slug="$(slugify "$title")"
   branch="$ticket"
   [ -n "$branch_slug" ] && branch="$branch-$branch_slug"
-  tab_title="$ticket"
-  [ -n "$title" ] && tab_title="$ticket · $title"
+  tab_title="$ticket · $repo_name"
+  [ -n "$title" ] && tab_title="$tab_title · $title"
   cwd="$PWD"
-  repo_name=""
   base=""
   worktree=""
   if [ -n "$repo" ]; then
-    source_repo="$repo"
-    repo_name="$(repository_name_from_origin "$source_repo")"
     base="$(git -C "$source_repo" branch --show-current)"
     case "$base" in
       main|master) ;;
@@ -373,7 +418,6 @@ start_task() {
     create_worktree "$repo" "$worktree" "$branch" "$base"
     cwd="$worktree"
   else
-    repo_name="no-repo"
     worktree="$WORKTREE_ROOT/no-repo/$branch"
     mkdir -p "$worktree"
     cwd="$worktree"
@@ -400,11 +444,11 @@ start_task() {
 list_tasks() {
   local file
   ensure_state_dirs
-  printf '%-16s  %-28s  %s\n' 'TASK' 'TITLE' 'WORKTREE'
+  printf '%-16s  %-22s  %-28s  %s\n' 'TICKET' 'REPOSITORY' 'TITLE' 'WORKTREE'
   for file in "$ACTIVE_DIR"/*.json; do
     [ -e "$file" ] || continue
-    jq -r '[.id, .title, (.worktree // .cwd)] | @tsv' "$file" |
-      awk -F '\t' '{printf "%-16s  %-28s  %s\n", $1, $2, $3}'
+    jq -r '[.ticket, (.repo_name // "no-repo"), .title, (.worktree // .cwd)] | @tsv' "$file" |
+      awk -F '\t' '{printf "%-16s  %-22s  %-28s  %s\n", $1, $2, $3, $4}'
   done
 }
 
@@ -425,23 +469,65 @@ choose_task() {
   printf '%s' "$choice"
 }
 
+resolve_active_state_file() {
+  local selector="${1:-}" ticket file choice id
+  local -a matches
+
+  if [ -z "$selector" ]; then
+    id="$(choose_task || true)"
+    [ -n "$id" ] || fail 'no task selected'
+    find_state_file_by_id "$id" || fail "no active task named $id"
+    return
+  fi
+
+  file="$(find_state_file_by_id "$selector" || true)"
+  if [ -n "$file" ]; then
+    printf '%s' "$file"
+    return
+  fi
+
+  ticket="$(normalize_ticket "$selector")"
+  for file in "$ACTIVE_DIR"/*.json; do
+    [ -e "$file" ] || continue
+    if [ "$(state_value "$file" '.ticket')" = "$ticket" ]; then
+      matches+=("$file")
+    fi
+  done
+  [ "${#matches[@]}" -gt 0 ] || fail "no active task for $ticket"
+  if [ "${#matches[@]}" -eq 1 ]; then
+    printf '%s' "${matches[0]}"
+    return
+  fi
+
+  if command -v fzf >/dev/null 2>&1; then
+    choice="$({
+      for file in "${matches[@]}"; do
+        jq -r '[.id, .repo_name, .title, (.worktree // .cwd)] | @tsv' "$file"
+      done
+      :
+    } | fzf --height=50% --reverse --prompt="Task for $ticket: ")" || fail 'no task selected'
+    id="${choice%%$'\t'*}"
+    find_state_file_by_id "$id" || fail "no active task named $id"
+    return
+  fi
+
+  printf 'Multiple active tasks use %s; run task-resume or task-finish without an argument to select one:\n' "$ticket" >&2
+  for file in "${matches[@]}"; do
+    jq -r '"  " + .id + "\t" + (.repo_name // "no-repo") + "\t" + .title' "$file" >&2
+  done
+  exit 1
+}
+
 resume_task() {
-  local id="${1:-}" state_file
-  [ -n "$id" ] || id="$(choose_task || true)"
-  [ -n "$id" ] || fail 'no task selected'
-  id="$(normalize_ticket "$id")"
-  state_file="$(state_file_for "$id")"
-  [ -f "$state_file" ] || fail "no active task named $id"
+  local state_file
+  state_file="$(resolve_active_state_file "${1:-}")"
   open_kitty_workspace "$state_file"
 }
 
 finish_task() {
-  local id="${1:-}" state_file repo worktree branch base clean=false merged=false archive_file
-  [ -n "$id" ] || id="$(choose_task || true)"
-  [ -n "$id" ] || fail 'no task selected'
-  id="$(normalize_ticket "$id")"
-  state_file="$(state_file_for "$id")"
-  [ -f "$state_file" ] || fail "no active task named $id"
+  local id state_file repo worktree branch base clean=false merged=false archive_file
+  state_file="$(resolve_active_state_file "${1:-}")"
+  id="$(state_value "$state_file" '.id')"
 
   repo="$(state_value "$state_file" '.repo')"
   worktree="$(state_value "$state_file" '.worktree')"
@@ -449,6 +535,7 @@ finish_task() {
   base="$(state_value "$state_file" '.base_branch')"
 
   if [ -n "$repo" ] && [ -n "$worktree" ] && [ -d "$worktree" ]; then
+    ensure_ssh_keychain
     [ -z "$(git -C "$worktree" status --porcelain)" ] && clean=true
     if [ -n "$repo" ] && [ -n "$base" ]; then
       git -C "$repo" fetch --prune origin >/dev/null 2>&1 || true

@@ -48,8 +48,7 @@ alias cp="cp -i"
 alias grep="grep -i --color"
 
 # Keychain commands
-id_rsas=$(ls --ignore="*.pub" -w 1 ~/.ssh/ | grep "^id_" | tr '\n' ' ')
-alias kc="eval \`keychain --eval --agents ssh --timeout 480 --quiet $id_rsas\`"
+alias kc='eval "$(ssh-keychain-env)"'
 
 # Aliases for Git
 alias g="/usr/bin/git status"
