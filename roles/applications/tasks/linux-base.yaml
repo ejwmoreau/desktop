@@ -28,6 +28,7 @@
     name:
       - git
       - htop
+      - fzf
       - jq
       - keychain
       - sed

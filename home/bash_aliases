@@ -207,6 +207,17 @@ alias diff-kitty="kitty +kitten diff"
 # I like using `python` without needing to specify the version
 alias python="python3"
 
+task() {
+    cat <<'EOF'
+Task workspace commands:
+  task-start [JIRA-123] [-t title] [-r repo] [--close-launcher]
+                                             Start/focus a task; close this window optionally
+  task-resume [JIRA-123]                      Restore a saved task
+  task-finish [JIRA-123]                      Close and safely clean up a task
+  task-workspace list                         List active tasks
+EOF
+}
+
 # Suspend Hobbiton
 # ssh hobbiton
 # echo 'pm-suspend' | sudo at now + 1 minutes; exit

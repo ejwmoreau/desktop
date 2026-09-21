@@ -1,0 +1,490 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+STATE_ROOT="${TASK_WORKSPACE_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/task-workspaces}"
+ACTIVE_DIR="$STATE_ROOT/active"
+ARCHIVE_DIR="$STATE_ROOT/archive"
+WORKTREE_ROOT="${TASK_WORKTREE_ROOT:-$HOME/atlassian}"
+SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  task-workspace start [JIRA-123] [-t title] [-r /path/to/repo] [--close-launcher]
+  task-workspace resume [JIRA-123]
+  task-workspace finish [JIRA-123]
+  task-workspace list
+
+Environment:
+  TASK_WORKTREE_ROOT       Canonical repository/worktree root (default: ~/atlassian)
+  TASK_WORKSPACE_STATE_ROOT  Persistent state root
+  TASK_WORKSPACE_NO_KITTY  Set to 1 to manage Git/state without opening Kitty
+  TASK_ROVO_BIN             Absolute Rovo executable path (optional override)
+EOF
+}
+
+fail() {
+  printf 'task-workspace: %s\n' "$*" >&2
+  exit 1
+}
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
+}
+
+resolve_rovo_bin() {
+  local candidate
+  if [ -n "${TASK_ROVO_BIN:-}" ]; then
+    [ -x "$TASK_ROVO_BIN" ] || fail "TASK_ROVO_BIN is not executable: $TASK_ROVO_BIN"
+    printf '%s' "$TASK_ROVO_BIN"
+    return
+  fi
+  candidate="$(command -v rovo 2>/dev/null || true)"
+  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+    printf '%s' "$candidate"
+    return
+  fi
+  for candidate in "$HOME/.local/bin/rovo" "$HOME/bin/rovo" "$HOME/bin-work/rovo" \
+    /opt/homebrew/bin/rovo /usr/local/bin/rovo; do
+    if [ -x "$candidate" ]; then
+      printf '%s' "$candidate"
+      return
+    fi
+  done
+  fail "Rovo executable not found; set TASK_ROVO_BIN to its absolute path"
+}
+
+ensure_state_dirs() {
+  mkdir -p "$ACTIVE_DIR" "$ARCHIVE_DIR"
+  chmod 700 "$STATE_ROOT" "$ACTIVE_DIR" "$ARCHIVE_DIR" 2>/dev/null || true
+}
+
+normalize_ticket() {
+  local value="$1"
+  value="${value##*/browse/}"
+  value="${value%%[?#]*}"
+  printf '%s' "$value" | tr '[:lower:]' '[:upper:]'
+}
+
+slugify() {
+  printf '%s' "$1" |
+    tr '[:upper:]' '[:lower:]' |
+    sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//; s/-+/-/g' |
+    cut -c1-48
+}
+
+state_file_for() {
+  printf '%s/%s.json' "$ACTIVE_DIR" "$(slugify "$1")"
+}
+
+state_value() {
+  jq -r "$2 // empty" "$1"
+}
+
+write_state() {
+  local file="$1"
+  shift
+  local temp="${file}.tmp.$$"
+  jq -n "$@" > "$temp"
+  chmod 600 "$temp"
+  mv "$temp" "$file"
+}
+
+update_session_id_from_receipt() {
+  local state_file="$1" receipt="$2" i session_id temp
+  for i in $(jot 120 1 2>/dev/null || seq 1 120); do
+    if [ -s "$receipt" ]; then
+      session_id="$(jq -r '.session_id // .sessionId // .session.id // .id // empty' "$receipt" 2>/dev/null || true)"
+      if [ -n "$session_id" ] && [ -f "$state_file" ]; then
+        temp="${state_file}.receipt.$$"
+        if jq --arg session_id "$session_id" '.rovo_session_id = $session_id' "$state_file" > "$temp"; then
+          chmod 600 "$temp"
+          mv "$temp" "$state_file"
+        else
+          rm -f "$temp"
+        fi
+        return
+      fi
+    fi
+    sleep 0.25
+  done
+}
+
+run_rovo() {
+  local id="${1:?task id is required}"
+  local state_file receipt session_id rovo_bin temp
+  state_file="$(state_file_for "$id")"
+  [ -f "$state_file" ] || fail "no active task named $id"
+  receipt="$(state_value "$state_file" '.rovo_receipt')"
+  session_id="$(state_value "$state_file" '.rovo_session_id')"
+  rovo_bin="$(state_value "$state_file" '.rovo_bin')"
+  if [ -z "$rovo_bin" ] || [ ! -x "$rovo_bin" ]; then
+    rovo_bin="$(resolve_rovo_bin)"
+  fi
+  mkdir -p "$(dirname "$receipt")"
+  rm -f "$receipt"
+  update_session_id_from_receipt "$state_file" "$receipt" &
+  if [ -n "$session_id" ]; then
+    exec "$rovo_bin" --restore "$session_id" --startup-receipt "$receipt"
+  fi
+  if [ "$(state_value "$state_file" '.has_started')" = "true" ]; then
+    exec "$rovo_bin" --restore --startup-receipt "$receipt"
+  fi
+  temp="${state_file}.started.$$"
+  jq '.has_started = true' "$state_file" > "$temp" && chmod 600 "$temp" && mv "$temp" "$state_file"
+  exec "$rovo_bin" --startup-receipt "$receipt"
+}
+
+current_repo() {
+  git rev-parse --show-toplevel 2>/dev/null || true
+}
+
+discover_repos() {
+  local current repository checkout
+  current="$(current_repo)"
+  {
+    [ -n "$current" ] && printf '%s\n' "$current"
+    for repository in "$WORKTREE_ROOT"/*; do
+      [ -d "$repository" ] || continue
+      # Support an existing direct checkout at the worktree root.
+      [ -d "$repository/.git" ] && printf '%s\n' "$repository"
+      for checkout in "$repository"/*; do
+        # Base checkouts have a .git directory; linked worktrees have a .git file.
+        [ -d "$checkout/.git" ] && printf '%s\n' "$checkout"
+      done
+    done
+    # Keep pipefail from treating a final non-matching .git test as a picker failure.
+    :
+  } | awk '!seen[$0]++'
+}
+
+choose_repo() {
+  local current choice
+  current="$(current_repo)"
+  if command -v fzf >/dev/null 2>&1; then
+    choice="$({ printf '%s\n' '[no repository]'; discover_repos; } |
+      fzf --height=60% --reverse --prompt='Repository: ' --query="${current:-}")" || return 1
+    [ "$choice" = '[no repository]' ] && return 0
+    printf '%s' "$choice"
+    return
+  fi
+  if [ -n "$current" ]; then
+    printf 'Repository [%s, blank for none]: ' "$current" >&2
+  else
+    printf 'Repository path (blank for none): ' >&2
+  fi
+  IFS= read -r choice
+  printf '%s' "${choice:-$current}"
+}
+
+resolve_repo() {
+  local repo="$1" top
+  [ -n "$repo" ] || return 0
+  repo="${repo/#\~/$HOME}"
+  [ -d "$repo" ] || fail "repository does not exist: $repo"
+  top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || fail "not a Git repository: $repo"
+  printf '%s' "$top"
+}
+
+repository_name_from_origin() {
+  local repo="$1" origin name
+  origin="$(git -C "$repo" remote get-url origin 2>/dev/null)" ||
+    fail "repository has no origin remote: $repo"
+  origin="${origin%/}"
+  name="${origin##*/}"
+  name="${name##*:}"
+  name="${name%.git}"
+  [ -n "$name" ] || fail "cannot derive a repository name from origin: $origin"
+  printf '%s' "$name"
+}
+
+default_remote_branch() {
+  local repo="$1" ref candidate
+  git -C "$repo" remote get-url origin >/dev/null 2>&1 || fail "repository has no origin remote: $repo"
+  ref="$(git -C "$repo" ls-remote --symref origin HEAD 2>/dev/null | awk '/^ref:/ {sub("refs/heads/", "", $2); print $2; exit}')"
+  if [ -z "$ref" ]; then
+    ref="$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    ref="${ref#origin/}"
+  fi
+  if [ -n "$ref" ]; then
+    printf '%s' "$ref"
+    return
+  fi
+  for candidate in main master; do
+    if git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$candidate"; then
+      printf '%s' "$candidate"
+      return
+    fi
+  done
+  fail "cannot determine origin's default branch (origin/HEAD, main, and master were not found)"
+}
+
+ensure_base_checkout() {
+  local source_repo="$1" repo_name="$2" base="$3" origin_url target current_branch target_origin
+  origin_url="$(git -C "$source_repo" remote get-url origin)"
+  target="$WORKTREE_ROOT/$repo_name/$base"
+
+  if [ -e "$target" ]; then
+    git -C "$target" rev-parse --show-toplevel >/dev/null 2>&1 ||
+      fail "canonical base path exists but is not a Git repository: $target"
+    target_origin="$(git -C "$target" remote get-url origin 2>/dev/null || true)"
+    [ "$target_origin" = "$origin_url" ] ||
+      fail "canonical base checkout has a different origin: $target"
+    current_branch="$(git -C "$target" branch --show-current)"
+    [ "$current_branch" = "$base" ] ||
+      fail "canonical base checkout must be on $base: $target (currently $current_branch)"
+    printf 'Updating canonical base checkout %s...\n' "$target" >&2
+    git -C "$target" fetch --prune origin
+  else
+    mkdir -p "$(dirname "$target")"
+    printf 'Cloning canonical base checkout to %s...\n' "$target" >&2
+    git clone --origin origin --branch "$base" "$origin_url" "$target" >&2
+  fi
+  printf '%s' "$target"
+}
+
+create_worktree() {
+  local repo="$1" path="$2" branch="$3" base="$4"
+  mkdir -p "$(dirname "$path")"
+  if [ -e "$path" ]; then
+    git -C "$repo" worktree list --porcelain | grep -Fqx "worktree $path" ||
+      fail "worktree path already exists but is not registered: $path"
+    return
+  fi
+  if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    git -C "$repo" worktree add "$path" "$branch"
+  else
+    git -C "$repo" worktree add -b "$branch" "$path" "origin/$base"
+  fi
+}
+
+kitty_available() {
+  [ "${TASK_WORKSPACE_NO_KITTY:-0}" != 1 ] && [ -n "${KITTY_WINDOW_ID:-}" ] && command -v kitty >/dev/null 2>&1
+}
+
+close_launcher_window() {
+  local should_close="$1" window_id="$2"
+  [ "$should_close" = true ] || return 0
+  if ! kitty_available || [ -z "$window_id" ]; then
+    printf 'Could not close the launcher window: task-start was not run inside Kitty.\n' >&2
+    return
+  fi
+  kitty @ close-window --match "id:$window_id"
+}
+
+open_kitty_workspace() {
+  local state_file="$1" id tab_title cwd rovo_window rovo_bin
+  id="$(state_value "$state_file" '.id')"
+  tab_title="$(state_value "$state_file" '.tab_title')"
+  cwd="$(state_value "$state_file" '.worktree // .repo // .cwd')"
+  rovo_bin="$(state_value "$state_file" '.rovo_bin')"
+  if [ -z "$rovo_bin" ] || [ ! -x "$rovo_bin" ]; then
+    rovo_bin="$(resolve_rovo_bin)"
+  fi
+
+  if ! kitty_available; then
+    printf 'Task is ready at %s\n' "$cwd"
+    printf 'Run task-resume %s from Kitty to open its tab.\n' "$id"
+    return
+  fi
+
+  if kitty @ ls 2>/dev/null | jq -e --arg id "$id" '.. | objects | select(.user_vars?.task_workspace_id == $id)' >/dev/null 2>&1; then
+    kitty @ focus-tab --match "var:task_workspace_id=$id"
+    printf 'Focused existing Kitty tab: %s\n' "$tab_title"
+    return
+  fi
+
+  rovo_window="$(kitty @ launch --type=tab --hold --tab-title "$tab_title" --title "Rovo — $tab_title" \
+    --cwd "$cwd" --var "task_workspace_id=$id" --env "TASK_WORKSPACE_ID=$id" \
+    --env "PATH=$PATH" --env "TASK_ROVO_BIN=$rovo_bin" \
+    "$SCRIPT_PATH" rovo "$id")"
+  kitty @ launch --type=window --match "id:$rovo_window" --location=after --keep-focus \
+    --title "Shell — $tab_title" --cwd "$cwd" --var "task_workspace_id=$id" \
+    "${SHELL:-/bin/zsh}" -l >/dev/null
+  kitty @ goto-layout --match "var:task_workspace_id=$id" horizontal
+  printf 'Opened Kitty tab: %s\n' "$tab_title"
+}
+
+start_task() {
+  local ticket="" title="" repo="" id branch_slug branch repo_name base worktree cwd state_file now tab_title receipt source_repo rovo_bin
+  local close_launcher=false launcher_window_id="${KITTY_WINDOW_ID:-}"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -t|--title) [ "$#" -ge 2 ] || fail "$1 needs a value"; title="$2"; shift 2 ;;
+      -r|--repo) [ "$#" -ge 2 ] || fail "$1 needs a value"; repo="$2"; shift 2 ;;
+      --close-launcher) close_launcher=true; shift ;;
+      -h|--help) usage; return ;;
+      -*) fail "unknown option: $1" ;;
+      *) [ -z "$ticket" ] || fail "unexpected argument: $1"; ticket="$1"; shift ;;
+    esac
+  done
+
+  if [ -z "$ticket" ]; then
+    printf 'Jira ticket: '
+    IFS= read -r ticket
+  fi
+  ticket="$(normalize_ticket "$ticket")"
+  printf '%s' "$ticket" | grep -Eq '^[A-Z][A-Z0-9]+-[0-9]+$' || fail "expected a Jira key such as PROJ-123"
+
+  id="$ticket"
+  state_file="$(state_file_for "$id")"
+  if [ -f "$state_file" ]; then
+    printf 'Task %s is already active at %s; resuming it.\n' "$id" \
+      "$(state_value "$state_file" '.worktree // .cwd')"
+    if [ -n "$repo" ]; then
+      printf 'The supplied repository does not replace an active task. Run task-finish %s, then start it again.\n' "$id" >&2
+    fi
+    open_kitty_workspace "$state_file"
+    close_launcher_window "$close_launcher" "$launcher_window_id"
+    return
+  fi
+
+  if [ -z "$title" ] && [ -t 0 ]; then
+    printf 'Brief title (optional): '
+    IFS= read -r title
+  fi
+  if [ -z "$repo" ] && [ -t 0 ]; then
+    repo="$(choose_repo || true)"
+  fi
+  repo="$(resolve_repo "$repo")"
+
+  rovo_bin="$(resolve_rovo_bin)"
+
+  branch_slug="$(slugify "$title")"
+  branch="$ticket"
+  [ -n "$branch_slug" ] && branch="$branch-$branch_slug"
+  tab_title="$ticket"
+  [ -n "$title" ] && tab_title="$ticket · $title"
+  cwd="$PWD"
+  repo_name=""
+  base=""
+  worktree=""
+  if [ -n "$repo" ]; then
+    source_repo="$repo"
+    repo_name="$(repository_name_from_origin "$source_repo")"
+    base="$(git -C "$source_repo" branch --show-current)"
+    case "$base" in
+      main|master) ;;
+      *) base="$(default_remote_branch "$source_repo")" ;;
+    esac
+    repo="$(ensure_base_checkout "$source_repo" "$repo_name" "$base")"
+    worktree="$WORKTREE_ROOT/$repo_name/$branch"
+    create_worktree "$repo" "$worktree" "$branch" "$base"
+    cwd="$worktree"
+  else
+    repo_name="no-repo"
+    worktree="$WORKTREE_ROOT/no-repo/$branch"
+    mkdir -p "$worktree"
+    cwd="$worktree"
+  fi
+
+  ensure_state_dirs
+  now="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+  receipt="$STATE_ROOT/receipts/$(slugify "$id").json"
+  mkdir -p "$STATE_ROOT/receipts"
+  write_state "$state_file" \
+    --arg id "$id" --arg ticket "$ticket" --arg title "$title" --arg tab_title "$tab_title" \
+    --arg repo "$repo" --arg repo_name "$repo_name" --arg branch "$branch" --arg base_branch "$base" \
+    --arg worktree "$worktree" --arg cwd "$cwd" --arg created_at "$now" --arg receipt "$receipt" \
+    --arg rovo_bin "$rovo_bin" \
+    '{version: 1, id: $id, ticket: $ticket, title: $title, tab_title: $tab_title,
+      repo: $repo, repo_name: $repo_name, branch: $branch, base_branch: $base_branch,
+      worktree: $worktree, cwd: $cwd, created_at: $created_at, rovo_receipt: $receipt,
+      rovo_bin: $rovo_bin, rovo_session_id: "", has_started: false}'
+
+  open_kitty_workspace "$state_file"
+  close_launcher_window "$close_launcher" "$launcher_window_id"
+}
+
+list_tasks() {
+  local file
+  ensure_state_dirs
+  printf '%-16s  %-28s  %s\n' 'TASK' 'TITLE' 'WORKTREE'
+  for file in "$ACTIVE_DIR"/*.json; do
+    [ -e "$file" ] || continue
+    jq -r '[.id, .title, (.worktree // .cwd)] | @tsv' "$file" |
+      awk -F '\t' '{printf "%-16s  %-28s  %s\n", $1, $2, $3}'
+  done
+}
+
+choose_task() {
+  local choice file
+  ensure_state_dirs
+  if command -v fzf >/dev/null 2>&1; then
+    choice="$(for file in "$ACTIVE_DIR"/*.json; do
+      [ -e "$file" ] || continue
+      jq -r '[.id, .title, (.repo_name // "no repo")] | @tsv' "$file"
+    done | fzf --height=50% --reverse --prompt='Task: ')" || return 1
+    printf '%s' "${choice%%$'\t'*}"
+    return
+  fi
+  list_tasks >&2
+  printf 'Task: ' >&2
+  IFS= read -r choice
+  printf '%s' "$choice"
+}
+
+resume_task() {
+  local id="${1:-}" state_file
+  [ -n "$id" ] || id="$(choose_task || true)"
+  [ -n "$id" ] || fail 'no task selected'
+  id="$(normalize_ticket "$id")"
+  state_file="$(state_file_for "$id")"
+  [ -f "$state_file" ] || fail "no active task named $id"
+  open_kitty_workspace "$state_file"
+}
+
+finish_task() {
+  local id="${1:-}" state_file repo worktree branch base clean=false merged=false archive_file
+  [ -n "$id" ] || id="$(choose_task || true)"
+  [ -n "$id" ] || fail 'no task selected'
+  id="$(normalize_ticket "$id")"
+  state_file="$(state_file_for "$id")"
+  [ -f "$state_file" ] || fail "no active task named $id"
+
+  repo="$(state_value "$state_file" '.repo')"
+  worktree="$(state_value "$state_file" '.worktree')"
+  branch="$(state_value "$state_file" '.branch')"
+  base="$(state_value "$state_file" '.base_branch')"
+
+  if [ -n "$repo" ] && [ -n "$worktree" ] && [ -d "$worktree" ]; then
+    [ -z "$(git -C "$worktree" status --porcelain)" ] && clean=true
+    if [ -n "$repo" ] && [ -n "$base" ]; then
+      git -C "$repo" fetch --prune origin >/dev/null 2>&1 || true
+      git -C "$repo" merge-base --is-ancestor "$branch" "origin/$base" 2>/dev/null && merged=true
+    fi
+    if $clean && $merged; then
+      git -C "$repo" worktree remove "$worktree"
+      git -C "$repo" branch -d "$branch" >/dev/null
+      printf 'Removed merged worktree and local branch.\n'
+    else
+      printf 'Kept worktree: %s (%s, %s)\n' "$worktree" \
+        "$($clean && printf clean || printf dirty)" "$($merged && printf merged || printf unmerged)"
+    fi
+  fi
+
+  archive_file="$ARCHIVE_DIR/$(slugify "$id")-$(date -u +'%Y%m%dT%H%M%SZ').json"
+  jq --arg finished_at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" '.finished_at = $finished_at' "$state_file" > "$archive_file"
+  chmod 600 "$archive_file"
+  rm -f "$state_file"
+  printf 'Finished %s; archived state at %s\n' "$id" "$archive_file"
+
+  if kitty_available; then
+    kitty @ close-tab --match "var:task_workspace_id=$id" --ignore-no-match
+  fi
+}
+
+require_command jq
+command="${1:-}"
+[ -n "$command" ] || { usage; exit 1; }
+shift || true
+case "$command" in
+  start) start_task "$@" ;;
+  resume) resume_task "$@" ;;
+  finish) finish_task "$@" ;;
+  list) list_tasks "$@" ;;
+  rovo) run_rovo "$@" ;;
+  -h|--help|help) usage ;;
+  *) fail "unknown command: $command" ;;
+esac
