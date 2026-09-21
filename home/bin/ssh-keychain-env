@@ -17,4 +17,4 @@ for key in "$HOME"/.ssh/id_*; do
 done
 
 # Emit Bourne-compatible SSH_AUTH_SOCK/SSH_AGENT_PID exports for callers to eval.
-exec keychain --eval --agents ssh --timeout "${KEYCHAIN_TIMEOUT_MINUTES:-480}" --quiet "${keys[@]}"
+exec keychain --eval --timeout "${KEYCHAIN_TIMEOUT_MINUTES:-480}" --quiet "${keys[@]}"
