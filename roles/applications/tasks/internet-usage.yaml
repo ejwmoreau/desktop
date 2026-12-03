@@ -8,7 +8,7 @@
 #- name: Clone internet_usage repo
 #  when: perform_git_update
 #  git:
-#    repo: "git@bitbucket-personal.org:hbotp/internet-usage.git"
+#    repo: "git@ssh.bitbucket.org:hbotp/internet-usage.git"
 #    dest: "~/code/internet-usage"
 #    version: master
 #  register: git_result
