@@ -38,7 +38,7 @@ task-resume PROJ-123
 task-finish PROJ-123
 ```
 
-Repository tasks use canonical bases and worktrees under `~/atlassian/<repo>/`; no-repo tasks use `~/atlassian/no-repo/`. A Jira key can be active in multiple repositories; resume/finish prompts when it is ambiguous. State and Rovo session IDs live under `${XDG_STATE_HOME:-~/.local/state}/task-workspaces` (keep this outside Git).
+Repository tasks use canonical bases and worktrees under `~/atlassian/<repo>/`; no-repo tasks use `~/atlassian/no-repo/`. `task-resume` and `task-finish` can adopt matching Jira-key directories created outside this workflow. A Jira key can be active in multiple repositories; resume/finish prompts when it is ambiguous. State and Rovo session IDs live under `${XDG_STATE_HOME:-~/.local/state}/task-workspaces` (keep this outside Git).
 
 Requires `git`, `jq`, Kitty, Rovo, `keychain`, and optionally `fzf`. Run `kc` to initialize the shared SSH agent.
 

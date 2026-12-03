@@ -33,11 +33,11 @@ require_command() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
-ensure_ssh_keychain() {
-  local keychain_env_script
-  keychain_env_script="$(dirname "$SCRIPT_PATH")/ssh-keychain-env"
-  [ -x "$keychain_env_script" ] || fail "shared keychain script is not executable: $keychain_env_script"
-  eval "$("$keychain_env_script")"
+ensure_ssh_keys() {
+  local load_keys_script
+  load_keys_script="$(dirname "$SCRIPT_PATH")/ssh-load-keys"
+  [ -x "$load_keys_script" ] || fail "shared SSH key loader is not executable: $load_keys_script"
+  "$load_keys_script"
 }
 
 resolve_rovo_bin() {
@@ -316,7 +316,7 @@ open_kitty_workspace() {
   tab_title="$(state_value "$state_file" '.tab_title')"
   cwd="$(state_value "$state_file" '.worktree // .repo // .cwd')"
   if [ -n "$(state_value "$state_file" '.repo')" ]; then
-    ensure_ssh_keychain
+    ensure_ssh_keys
   fi
   rovo_bin="$(state_value "$state_file" '.rovo_bin')"
   if [ -z "$rovo_bin" ] || [ ! -x "$rovo_bin" ]; then
@@ -349,7 +349,7 @@ open_kitty_workspace() {
 }
 
 start_task() {
-  local ticket="" title="" repo="" id branch_slug branch repo_name base worktree cwd state_file now tab_title receipt source_repo rovo_bin
+  local ticket="" title="" repo="" id branch_slug branch repo_name base worktree cwd state_file now tab_title receipt source_repo rovo_bin workspace_kind
   local close_launcher=false launcher_window_id="${KITTY_WINDOW_ID:-}"
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -378,7 +378,7 @@ start_task() {
   source_repo=""
   repo_name="no-repo"
   if [ -n "$repo" ]; then
-    ensure_ssh_keychain
+    ensure_ssh_keys
     source_repo="$repo"
     repo_name="$(repository_name_from_origin "$source_repo")"
   fi
@@ -407,7 +407,9 @@ start_task() {
   cwd="$PWD"
   base=""
   worktree=""
+  workspace_kind="no-repo"
   if [ -n "$repo" ]; then
+    workspace_kind="git"
     base="$(git -C "$source_repo" branch --show-current)"
     case "$base" in
       main|master) ;;
@@ -431,11 +433,11 @@ start_task() {
     --arg id "$id" --arg ticket "$ticket" --arg title "$title" --arg tab_title "$tab_title" \
     --arg repo "$repo" --arg repo_name "$repo_name" --arg branch "$branch" --arg base_branch "$base" \
     --arg worktree "$worktree" --arg cwd "$cwd" --arg created_at "$now" --arg receipt "$receipt" \
-    --arg rovo_bin "$rovo_bin" \
-    '{version: 1, id: $id, ticket: $ticket, title: $title, tab_title: $tab_title,
+    --arg rovo_bin "$rovo_bin" --arg workspace_kind "$workspace_kind" \
+    '{version: 2, id: $id, ticket: $ticket, title: $title, tab_title: $tab_title,
       repo: $repo, repo_name: $repo_name, branch: $branch, base_branch: $base_branch,
       worktree: $worktree, cwd: $cwd, created_at: $created_at, rovo_receipt: $receipt,
-      rovo_bin: $rovo_bin, rovo_session_id: "", has_started: false}'
+      rovo_bin: $rovo_bin, rovo_session_id: "", has_started: false, workspace_kind: $workspace_kind}'
 
   open_kitty_workspace "$state_file"
   close_launcher_window "$close_launcher" "$launcher_window_id"
@@ -475,8 +477,8 @@ resolve_active_state_file() {
 
   if [ -z "$selector" ]; then
     id="$(choose_task || true)"
-    [ -n "$id" ] || fail 'no task selected'
-    find_state_file_by_id "$id" || fail "no active task named $id"
+    [ -n "$id" ] || return 1
+    find_state_file_by_id "$id"
     return
   fi
 
@@ -493,7 +495,7 @@ resolve_active_state_file() {
       matches+=("$file")
     fi
   done
-  [ "${#matches[@]}" -gt 0 ] || fail "no active task for $ticket"
+  [ "${#matches[@]}" -gt 0 ] || return 1
   if [ "${#matches[@]}" -eq 1 ]; then
     printf '%s' "${matches[0]}"
     return
@@ -515,39 +517,230 @@ resolve_active_state_file() {
   for file in "${matches[@]}"; do
     jq -r '"  " + .id + "\t" + (.repo_name // "no-repo") + "\t" + .title' "$file" >&2
   done
-  exit 1
+  return 2
+}
+
+is_task_workspace_path() {
+  case "$1" in
+    "$WORKTREE_ROOT"/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+matches_ticket_prefix() {
+  local ticket="$1" value="$2"
+  [ "$value" = "$ticket" ] || [[ "$value" == "$ticket-"* ]]
+}
+
+external_workspace_candidates() {
+  local ticket="$1" container candidate candidate_name branch origin repo_name common_dir primary_repo base
+
+  for container in "$WORKTREE_ROOT"/*; do
+    [ -d "$container" ] || continue
+    for candidate in "$container"/*; do
+      [ -d "$candidate" ] || continue
+      candidate_name="$(basename "$candidate")"
+
+      if [ "$(basename "$container")" = 'no-repo' ]; then
+        matches_ticket_prefix "$ticket" "$candidate_name" || continue
+        # Keep all fields non-empty: Bash read treats tab as whitespace and collapses empty fields.
+        printf 'no-repo\t%s\t-\tno-repo\t-\t-\n' "$candidate"
+        continue
+      fi
+
+      git -C "$candidate" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue
+      branch="$(git -C "$candidate" branch --show-current 2>/dev/null || true)"
+      [ -n "$branch" ] || continue
+      matches_ticket_prefix "$ticket" "$branch" || matches_ticket_prefix "$ticket" "$candidate_name" || continue
+
+      origin="$(git -C "$candidate" remote get-url origin 2>/dev/null || true)"
+      [ -n "$origin" ] || continue
+      origin="${origin%/}"
+      repo_name="${origin##*/}"
+      repo_name="${repo_name##*:}"
+      repo_name="${repo_name%.git}"
+      [ -n "$repo_name" ] || continue
+
+      common_dir="$(git -C "$candidate" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+      [ -n "$common_dir" ] || continue
+      primary_repo="$(dirname "$common_dir")"
+      base="$(git -C "$primary_repo" branch --show-current 2>/dev/null || true)"
+      case "$base" in
+        main|master) ;;
+        *)
+          base="$(git -C "$primary_repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+          base="${base#origin/}"
+          case "$base" in
+            main|master) ;;
+            *) base="" ;;
+          esac
+          ;;
+      esac
+
+      printf 'git\t%s\t%s\t%s\t%s\t%s\n' "$candidate" "$primary_repo" "$repo_name" "$branch" "$base"
+    done
+  done
+}
+
+choose_external_workspace() {
+  local ticket="$1" entry choice worktree
+  local -a candidates=()
+
+  while IFS= read -r entry; do
+    [ -n "$entry" ] && candidates+=("$entry")
+  done < <(external_workspace_candidates "$ticket")
+
+  [ "${#candidates[@]}" -gt 0 ] || return 1
+  if [ "${#candidates[@]}" -eq 1 ]; then
+    printf '%s' "${candidates[0]}"
+    return
+  fi
+
+  if command -v fzf >/dev/null 2>&1; then
+    choice="$(printf '%s\n' "${candidates[@]}" | while IFS=$'\t' read -r kind worktree repo repo_name branch base; do
+      printf '%s\t%s\t%s\t%s\n' "$worktree" "$repo_name" "$branch" "$kind"
+    done | fzf --height=50% --reverse --prompt="Discovered workspace for $ticket: ")" || return 1
+    worktree="${choice%%$'\t'*}"
+    for entry in "${candidates[@]}"; do
+      [ "$(printf '%s' "$entry" | cut -f2)" = "$worktree" ] && {
+        printf '%s' "$entry"
+        return
+      }
+    done
+    return 1
+  fi
+
+  printf 'Multiple external workspaces match %s; install fzf or use an active task state:\n' "$ticket" >&2
+  for entry in "${candidates[@]}"; do
+    printf '  %s\n' "$(printf '%s' "$entry" | cut -f2)" >&2
+  done
+  return 2
+}
+
+adopt_external_workspace() {
+  local ticket="$1" entry kind worktree repo repo_name branch base id state_file title tab_title now receipt rovo_bin
+  entry="$(choose_external_workspace "$ticket")" || return 1
+  IFS=$'\t' read -r kind worktree repo repo_name branch base <<< "$entry"
+  if [ "$kind" = 'no-repo' ]; then
+    repo=""
+    repo_name="no-repo"
+    branch=""
+    base=""
+  fi
+
+  id="$(task_id_for "$ticket" "$repo_name")"
+  state_file="$(find_state_file_by_id "$id" || true)"
+  if [ -n "$state_file" ]; then
+    printf '%s' "$state_file"
+    return
+  fi
+
+  title=""
+  if [ "$kind" = git ]; then
+    title="${branch#"$ticket"}"
+    title="${title#-}"
+  else
+    title="${worktree##*/}"
+    title="${title#"$ticket"}"
+    title="${title#-}"
+  fi
+  tab_title="$ticket · $repo_name"
+  [ -n "$title" ] && tab_title="$tab_title · $title"
+
+  ensure_state_dirs
+  now="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+  receipt="$STATE_ROOT/receipts/$(slugify "$id").json"
+  mkdir -p "$STATE_ROOT/receipts"
+  rovo_bin="$(resolve_rovo_bin)"
+  state_file="$(state_file_for_id "$id")"
+  write_state "$state_file" \
+    --arg id "$id" --arg ticket "$ticket" --arg title "$title" --arg tab_title "$tab_title" \
+    --arg repo "$repo" --arg repo_name "$repo_name" --arg branch "$branch" --arg base_branch "$base" \
+    --arg worktree "$worktree" --arg cwd "$worktree" --arg discovered_at "$now" --arg receipt "$receipt" \
+    --arg rovo_bin "$rovo_bin" --arg workspace_kind "$kind" \
+    '{version: 2, id: $id, ticket: $ticket, title: $title, tab_title: $tab_title,
+      repo: $repo, repo_name: $repo_name, branch: $branch, base_branch: $base_branch,
+      worktree: $worktree, cwd: $cwd, discovered_at: $discovered_at, rovo_receipt: $receipt,
+      rovo_bin: $rovo_bin, rovo_session_id: "", has_started: false, workspace_kind: $workspace_kind}'
+  printf 'Discovered external workspace at %s and created task state.\n' "$worktree" >&2
+  printf '%s' "$state_file"
+}
+
+resolve_or_discover_state_file() {
+  local selector="${1:-}" state_file ticket
+  state_file="$(resolve_active_state_file "$selector" || true)"
+  if [ -n "$state_file" ]; then
+    printf '%s' "$state_file"
+    return
+  fi
+
+  [ -n "$selector" ] || fail 'no task selected'
+  ticket="$(normalize_ticket "$selector")"
+  printf '%s' "$ticket" | grep -Eq '^[A-Z][A-Z0-9]+-[0-9]+$' || fail "no active task or discoverable Jira workspace for $selector"
+  adopt_external_workspace "$ticket" || fail "no active task or discoverable workspace for $ticket"
 }
 
 resume_task() {
   local state_file
-  state_file="$(resolve_active_state_file "${1:-}")"
+  state_file="$(resolve_or_discover_state_file "${1:-}")"
   open_kitty_workspace "$state_file"
 }
 
+primary_worktree_path() {
+  git -C "$1" worktree list --porcelain | awk '/^worktree / {sub(/^worktree /, ""); print; exit}'
+}
+
+remove_residual_task_directory() {
+  local worktree="$1"
+  [ -e "$worktree" ] || return
+  is_task_workspace_path "$worktree" || fail "refusing to remove path outside TASK_WORKTREE_ROOT: $worktree"
+  rm -rf "$worktree"
+}
+
 finish_task() {
-  local id state_file repo worktree branch base clean=false merged=false archive_file
-  state_file="$(resolve_active_state_file "${1:-}")"
+  local id state_file repo worktree branch base workspace_kind primary clean=false merged=false archive_file
+  state_file="$(resolve_or_discover_state_file "${1:-}")"
   id="$(state_value "$state_file" '.id')"
 
   repo="$(state_value "$state_file" '.repo')"
   worktree="$(state_value "$state_file" '.worktree')"
   branch="$(state_value "$state_file" '.branch')"
   base="$(state_value "$state_file" '.base_branch')"
+  workspace_kind="$(state_value "$state_file" '.workspace_kind')"
 
   if [ -n "$repo" ] && [ -n "$worktree" ] && [ -d "$worktree" ]; then
-    ensure_ssh_keychain
+    ensure_ssh_keys
     [ -z "$(git -C "$worktree" status --porcelain)" ] && clean=true
-    if [ -n "$repo" ] && [ -n "$base" ]; then
+    if [ -n "$base" ]; then
       git -C "$repo" fetch --prune origin >/dev/null 2>&1 || true
       git -C "$repo" merge-base --is-ancestor "$branch" "origin/$base" 2>/dev/null && merged=true
     fi
     if $clean && $merged; then
-      git -C "$repo" worktree remove "$worktree"
-      git -C "$repo" branch -d "$branch" >/dev/null
-      printf 'Removed merged worktree and local branch.\n'
+      primary="$(primary_worktree_path "$repo")"
+      if [ "$worktree" = "$primary" ]; then
+        [ "$workspace_kind" = git ] || fail "refusing to delete primary checkout without adopted workspace state: $worktree"
+        remove_residual_task_directory "$worktree"
+        printf 'Removed merged standalone task checkout.\n'
+      else
+        git -C "$repo" worktree remove "$worktree"
+        remove_residual_task_directory "$worktree"
+        if git -C "$repo" branch -d "$branch" >/dev/null 2>&1; then
+          printf 'Removed merged worktree, directory, and local branch.\n'
+        else
+          printf 'Removed merged worktree and directory; kept local branch.\n'
+        fi
+      fi
     else
       printf 'Kept worktree: %s (%s, %s)\n' "$worktree" \
         "$($clean && printf clean || printf dirty)" "$($merged && printf merged || printf unmerged)"
+    fi
+  elif [ -z "$repo" ] && [ -n "$worktree" ] && [ -d "$worktree" ]; then
+    if [ -z "$(find "$worktree" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+      is_task_workspace_path "$worktree" || fail "refusing to remove path outside TASK_WORKTREE_ROOT: $worktree"
+      rmdir "$worktree"
+      printf 'Removed empty no-repository task directory.\n'
+    else
+      printf 'Kept non-empty no-repository task directory: %s\n' "$worktree"
     fi
   fi
 

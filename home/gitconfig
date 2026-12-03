@@ -5,7 +5,7 @@
 # Override https urls with ssh ones
 [url "ssh://git@stash.atlassian.com:7997/"]
   insteadOf = https://stash.atlassian.com/scm/
-[url "git@bitbucket.org:"]
+[url "git@ssh.bitbucket.org:"]
   insteadOf = https://bitbucket.org/
 [url "git@github.com:"]
   insteadOf = https://github.com/

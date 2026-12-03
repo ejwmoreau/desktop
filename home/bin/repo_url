@@ -76,6 +76,10 @@ gitShow() {
       slug=${origin#git@bitbucket.org:}
       bitbucketShow "${slug%.git}" "$@"
       ;;
+    git@ssh.bitbucket.org:*)
+      slug=${origin#git@ssh.bitbucket.org:}
+      bitbucketShow "${slug%.git}" "$@"
+      ;;
     git@bitbucket-personal.org:*)
       slug=${origin#git@bitbucket-personal.org:}
       bitbucketShow "${slug%.git}" "$@"
