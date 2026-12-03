@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+
+# Load ~/.ssh/id_* keys into the current SSH agent (the macOS system agent by
+# default) with a limited lifetime, so every process can use them without
+# prompting again. Keys that are already loaded are skipped, so this is safe to
+# run repeatedly; you are only asked for a passphrase once the key has expired.
+#
+# Usage: ssh-load-keys [key ...]
+#   SSH_KEY_LIFETIME  Lifetime passed to `ssh-add -t` (default: 12h)
+
+set -euo pipefail
+
+lifetime="${SSH_KEY_LIFETIME:-12h}"
+
+fail() {
+  printf 'ssh-load-keys: %s\n' "$*" >&2
+  exit 1
+}
+
+[ -n "${SSH_AUTH_SOCK:-}" ] || fail 'SSH_AUTH_SOCK is not set; no SSH agent is available'
+
+keys=()
+if [ "$#" -gt 0 ]; then
+  keys=("$@")
+else
+  for key in "$HOME"/.ssh/id_*; do
+    [ -f "$key" ] || continue
+    case "$key" in
+      *.pub) continue ;;
+    esac
+    keys+=("$key")
+  done
+fi
+
+[ "${#keys[@]}" -gt 0 ] || fail "no keys found in $HOME/.ssh"
+
+# `ssh-add -l` exits 1 when the agent has no keys and 2 when it is unreachable.
+set +e
+loaded="$(ssh-add -l 2>/dev/null)"
+status=$?
+set -e
+[ "$status" -ne 2 ] || fail "cannot connect to the SSH agent at $SSH_AUTH_SOCK"
+
+missing=()
+for key in "${keys[@]}"; do
+  [ -f "$key" ] || fail "key not found: $key"
+  fingerprint=''
+  if [ -f "$key.pub" ]; then
+    fingerprint="$(ssh-keygen -lf "$key.pub" | awk '{print $2}')"
+  fi
+  if [ -n "$fingerprint" ] && grep -qF " $fingerprint " <<<"$loaded"; then
+    continue
+  fi
+  missing+=("$key")
+done
+
+[ "${#missing[@]}" -gt 0 ] || exit 0
+
+ssh-add -t "$lifetime" "${missing[@]}"
