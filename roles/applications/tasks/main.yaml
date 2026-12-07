@@ -40,6 +40,12 @@
 - import_tasks: kitty.yaml
 - include_tasks: lightdm.yaml
   when: linux
+- include_tasks:
+    file: obs.yaml
+    apply:
+      tags: obs
+  tags: obs
+  when: mac_os
 - import_tasks: vim.yaml
 - import_tasks: zsh.yaml
 

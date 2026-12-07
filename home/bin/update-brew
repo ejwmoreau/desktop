@@ -14,8 +14,11 @@ brew upgrade
 brew upgrade --cask
 
 # Specific apps that use auto_updates, but I want to update them via brew instead
-brew upgrade --cask alfred docker spotify bartender loom obsidian
+brew upgrade --cask alfred docker bartender loom obsidian
 
 # A bit annoying to upgrade, because they will think that they don't have permissions,
 # so I need to manually remove permissions & re-add them
 #brew upgrade --cask bartender karabiner-elements
+
+# spotify -> Can't update via brew because of the security enforced --require-sha
+# So just sticking to the current version. No need to upgrade

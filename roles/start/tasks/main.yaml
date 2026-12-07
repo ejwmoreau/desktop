@@ -1,7 +1,10 @@
 ---
+# Tasks tagged "always" still run when using --tags, so that tagged tasks
+# elsewhere can rely on these facts
 - name: Initialise list of manual steps
   set_fact:
     manual_steps: []
+  tags: always
 
 # !all & !min will skip gathering all the other facts, to make it faster
 - name: Gather OS facts
@@ -10,11 +13,13 @@
       - '!all'
       - '!min'
       - 'os_family'
+  tags: always
 
 - name: Set some short helpful OS facts
   set_fact:
     mac_os: "{{ ansible_facts['os_family'] == 'Darwin' }}"
     linux: "{{ ansible_facts['os_family'] == 'Linux' }}"
+  tags: always
 
 # Saving some time by only updating git repos if it's been a while
 
