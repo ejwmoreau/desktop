@@ -25,7 +25,7 @@
 * See if I need to use oh-my-zsh. What benefits do I get?
 * Change from zplug to another zsh plugin manager that is maintained
   * https://wiki.archlinux.org/title/zsh#Plugin_managers
-* Consider removing bash if I'm not going to use it anymore
+* Remove bash config (`home/bashrc`, `home/bash_aliases`, `roles/applications/tasks/bash.yaml`), or reduce it to a very simplified one, since I'm sticking with zsh going forward
 
 ## Mac
 

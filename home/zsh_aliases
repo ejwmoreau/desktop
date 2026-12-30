@@ -23,7 +23,8 @@ alias please="sudo !!"
 alias vim="vim -O"
 alias ..="cd .."
 alias ...="cd ../.."
-alias ag="ag --color -H --width 200 --skip-vcs-ignores --ignore node_modules"
+alias ags-base='$(brew --prefix)/opt/the_silver_searcher/bin/ag'
+alias ags="ags-base --color -H --width 200 --skip-vcs-ignores --ignore node_modules"
 alias tree="tree -C"
 
 # Columns!
@@ -140,7 +141,7 @@ alias dkps="docker compose ps"
 alias feh="feh --auto-zoom --borderless --draw-filename --geometry 800x600"
 alias ffplay="ffplay -nodisp"
 
-export FZF_DEFAULT_COMMAND='ag -g ""'
+export FZF_DEFAULT_COMMAND='ags -g ""'
 alias fzf="fzf --preview='cat {}'"
 
 function va() {
