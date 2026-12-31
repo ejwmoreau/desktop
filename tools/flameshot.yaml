@@ -3,6 +3,8 @@
   vars:
     tool: flameshot
     brew_taps: [flameshot-org/flameshot]
+    brew:
+      - zbar # Used for parsing QR codes in screenshots (`qr-scan` alias)
     brew_casks: [flameshot-org/flameshot/flameshot-org-flameshot]
     pacman:
       - flameshot

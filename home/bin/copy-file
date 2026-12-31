@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# Copy a file's contents (or stdin, if no file is given) to the clipboard, on macOS or Linux
+# E.g: `copy-file notes.txt` or `echo hello | copy-file`
+
+if command -v pbcopy >/dev/null; then
+  cat "$@" | pbcopy
+else
+  cat "$@" | xclip -in -selection clipboard
+fi

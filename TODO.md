@@ -2,8 +2,9 @@
 
 ## Platform Agnostic
 
-* Finish going through Scott's vimrc for anything I want to keep
-* Add extensions for VSCode (Python, Atlassian, Yaml, Vim)
+* Go through other people's config for anything I want to keep, then remove them:
+  * `home/vimrc-scott`
+  * `temp-config-from-others/` (AeroSpace configs, Scott's macOS settings and zshrc)
 * Add extensions for IntelliJ (Even just a manual list of them)
 * Add Firefox tab groups and such
 * Contribute the change to `base16-vim` repo, or at least keep a forked repo with the change
@@ -12,40 +13,21 @@
 ### Adding to Ansible
 
 * There's some TODOs throughout the Ansible tasks
-* Consider converting some manual steps (`debug` tasks) into Ansible tasks
-* Add nvm & npm setup
 * Add java & jre setup
-* VSCode settings & preferences. Notable files:
-  * `~/.config/Code/User/settings.json`
-  * `~/.config/Code/User/globalStorage/storage.json` (although it also contains some highly variable config. E.g: open windows, etc)
 
 ### zsh
 
 * Convert bashrc to zshrc (as best as I can)
 * See if I need to use oh-my-zsh. What benefits do I get?
-* Change from zplug to another zsh plugin manager that is maintained
-  * https://wiki.archlinux.org/title/zsh#Plugin_managers
 * Remove bash config (`home/bashrc`, `home/bash_aliases`, `roles/applications/tasks/bash.yaml`), or reduce it to a very simplified one, since I'm sticking with zsh going forward
 
 ## Mac
 
 * Improve wallpaper choices, ideally a random wallpaper out of many options in a folder
-* Create a `brew` upgrade script that runs a few different "upgrade" commands
-  * `brew update`
-  * `brew upgrade`
-  * `brew upgrade --cask --greedy` (to upgrade all the casks, including ones that don't have a "version")
 * Replace Alfred with a launcher that doesn't need a licence (then update `tools/mac-utilities.yaml`)
   * Raycast (`brew install --cask raycast`) is free for the core launcher; only Raycast Pro (AI, cloud sync, etc.) is paid
   * Check it covers what I use Alfred for (app launching, hidden menu bar icon, Alfred Modern Dark-style theme)
   * Other options: Spotlight (built-in, improved in newer macOS versions)
-
-### Adding to Ansible
-
-* Manually export all the Amethyst settings I've tweaked into a config file:
-  * https://github.com/ianyh/Amethyst/blob/development/docs/configuration-files.md
-  * It seems like there might be some synchronisation issues with the config file?
-    * It might be best to try and only edit the config file from now on, so it always loads the settings from there
-  * https://github.com/ianyh/Amethyst/blob/development/.amethyst.sample.yml
 
 ## Arch Linux rebuild (for the new personal PC)
 
@@ -63,7 +45,8 @@ written but untested, and the old laptop-specific Arch config hasn't been migrat
   `dmrc`, `config/xautocfg.cfg`
 * `home/bin/` Linux-only scripts: `bluetooth_battery`, `brightness`, `bt`, `check_battery`, `restart-*`, `screenlock`,
   `volume`, `rebind_dock_usb`, `i3_get_window_props`, `pacsize`, `unlock-event-script`, `calendar_status`,
-  `prettify_calendar_notifications`
+  `prettify_calendar_notifications`, `update-slack-status`
+* `home/zsh_aliases` Linux-only aliases: `feh`, `test-i3`, `auto-powertop`, `loopback-mic`, `reload-dunst`, `m` (mount)
 * `tools/*.yaml` - Check the `pacman:` / `aur:` package names on the first Arch run
 * `tools/flameshot.yaml` - The Linux `savePath` step edits the tracked `flameshot.ini`; use a per-OS config instead
 * `home/zshrc` - Uses `brew --prefix` (antidote, sdkman), the Homebrew coreutils `gnubin` path and the Homebrew `nvm` path

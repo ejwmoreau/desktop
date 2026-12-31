@@ -17,7 +17,10 @@ alias manual=man
 
 # Specialized commands
 alias murder="shred -uvzn 20"
-alias please="sudo !!"
+# Re-run the previous command with sudo
+please() {
+    sudo zsh -c "$(fc -ln -1)"
+}
 
 # Common code commands
 alias vim="vim -O"
@@ -141,7 +144,8 @@ alias dkps="docker compose ps"
 alias feh="feh --auto-zoom --borderless --draw-filename --geometry 800x600"
 alias ffplay="ffplay -nodisp"
 
-export FZF_DEFAULT_COMMAND='ags -g ""'
+# fzf runs this in a non-interactive shell, so it can't use aliases (like `ags`)
+export FZF_DEFAULT_COMMAND='rg --files'
 alias fzf="fzf --preview='cat {}'"
 
 function va() {
@@ -189,11 +193,8 @@ alias test-i3="Xephyr -resizeable :5 & sleep 1; DISPLAY=:5 i3"
 # Auto-tune any "bad" settings in powertop
 alias auto-powertop="sudo powertop --auto-tune"
 
-# Easily copy a file's contents to a helpful clipboard
-alias copy-file="xclip -in -selection clipboard"
-
-# Take a screenshot and parse the QR code from it
-alias qr-scan="flameshot gui --raw | zbarimg - | sed 's/^QR-Code://g' | xclip -selection clipboard 2>/dev/null"
+# Take a screenshot and copy the QR code's contents from it
+alias qr-scan="flameshot gui --raw | zbarimg - | sed 's/^QR-Code://g' | copy-file"
 
 # Send input audio to output audio, so I can test if I sound okay
 alias loopback-mic="echo -n 'Press Enter to stop' && pactl load-module module-loopback > /dev/null && read && pactl unload-module module-loopback"
@@ -228,10 +229,6 @@ Task workspace commands:
   task-workspace list                         List active tasks
 EOF
 }
-
-# Suspend Hobbiton
-# ssh hobbiton
-# echo 'pm-suspend' | sudo at now + 1 minutes; exit
 
 date-utc-to-au() {
     FOUND_EPOCH=$(TZ=UTC date +%s -d "$@")
