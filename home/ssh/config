@@ -1,0 +1,29 @@
+Include devbox.conf/*.conf
+
+Include dev_env_config
+
+# Hosts from other repos (e.g. work-desktop links its hosts into config.d/).
+# Must stay above the first Host block, otherwise the includes are scoped to it.
+Include config.d/*
+
+########################################
+# Common Options.
+########################################
+
+Compression yes
+ServerAliveInterval 60
+StrictHostKeyChecking accept-new
+TCPKeepAlive yes
+IdentitiesOnly yes
+# Load passphrase-protected keys into the system agent on first use, so
+# every process (terminal, IDEs, agent tools) can use them for the next 12h.
+AddKeysToAgent 12h
+
+########################################
+# Remote Repositories.
+########################################
+
+# Github Personal ejwmoreau account.
+Host github.com
+  User git
+  IdentityFile ~/.ssh/id_personal_github

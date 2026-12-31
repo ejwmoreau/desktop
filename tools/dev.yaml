@@ -1,0 +1,8 @@
+---
+# Language runtimes and version managers
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: dev
+    brew: [mise, nvm, node, pnpm, uv, pipx]
+    pacman: [mise, nodejs, npm, pnpm, uv, python-pipx]
+    aur: [nvm]

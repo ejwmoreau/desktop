@@ -1,0 +1,64 @@
+---
+# Compares installed packages with what tools/*.yaml declare, in this repo and work-desktop.
+# Run it with `make drift`, which first plays site.yaml (and work.yaml) with `--tags drift`
+# so that only the "record declared packages" tasks run.
+- name: Package drift
+  hosts: localhost
+  gather_facts: false
+  tags: drift
+  vars:
+    # Installed packages that are fine to leave undeclared (e.g. pulled in by IT or other tools)
+    drift_ignore: []
+  environment:
+    HOMEBREW_NO_AUTO_UPDATE: "1"
+  tasks:
+    - name: List installed Homebrew packages
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - brew leaves
+        - brew list --formula -1
+        - brew list --cask -1
+      register: brew_lists
+      changed_when: false
+      check_mode: false
+      when: mac_os
+
+    - name: Compare Homebrew packages with the declared ones
+      vars:
+        leaves: "{{ brew_lists.results[0].stdout_lines | map('regex_replace', '^.*/', '') | list }}"
+        formulae: "{{ brew_lists.results[1].stdout_lines }}"
+        casks: "{{ brew_lists.results[2].stdout_lines }}"
+        wanted_formulae: "{{ declared_brew | map('regex_replace', '^.*/', '') | unique | list }}"
+        wanted_casks: "{{ declared_casks | map('regex_replace', '^.*/', '') | unique | list }}"
+      ansible.builtin.set_fact:
+        drift:
+          installed_but_undeclared_formulae: "{{ leaves | difference(wanted_formulae) | difference(drift_ignore) | sort }}"
+          installed_but_undeclared_casks: "{{ casks | difference(wanted_casks) | difference(drift_ignore) | sort }}"
+          declared_but_missing_formulae: "{{ wanted_formulae | difference(formulae) | sort }}"
+          declared_but_missing_casks: "{{ wanted_casks | difference(casks) | sort }}"
+      when: mac_os
+
+    - name: List installed pacman packages
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - pacman -Qqe
+        - pacman -Qq
+      register: pacman_lists
+      changed_when: false
+      check_mode: false
+      when: linux
+
+    - name: Compare pacman/AUR packages with the declared ones
+      vars:
+        explicit: "{{ pacman_lists.results[0].stdout_lines }}"
+        installed: "{{ pacman_lists.results[1].stdout_lines }}"
+        wanted: "{{ declared_linux | unique | list }}"
+      ansible.builtin.set_fact:
+        drift:
+          installed_but_undeclared: "{{ explicit | difference(wanted) | difference(drift_ignore) | sort }}"
+          declared_but_missing: "{{ wanted | difference(installed) | sort }}"
+      when: linux
+
+    - name: Drift report
+      ansible.builtin.debug:
+        var: drift

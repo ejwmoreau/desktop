@@ -1,0 +1,24 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: flameshot
+    brew_taps: [flameshot-org/flameshot]
+    brew_casks: [flameshot-org/flameshot/flameshot-org-flameshot]
+    pacman:
+      - flameshot
+      - zbar # Used for parsing QR codes in screenshots
+    links:
+      - { src: config/flameshot, dest: ~/.config/flameshot }
+
+- name: flameshot | Record macOS manual steps
+  ansible.builtin.set_fact:
+    manual_steps: "{{ manual_steps + ['flameshot (macOS): sudo xattr -rd com.apple.quarantine /Applications/flameshot.app, then enable Launch at startup'] }}"
+  when: mac_os
+
+# TODO (Arch): This edits the tracked flameshot.ini; use a per-OS config instead
+- name: flameshot | Correct the path to screenshots folder
+  ansible.builtin.lineinfile:
+    path: "{{ repo_home }}/config/flameshot/flameshot.ini"
+    regexp: "savePath=.*"
+    line: "savePath=/home/emoreau/shots"
+  when: linux

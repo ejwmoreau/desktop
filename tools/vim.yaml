@@ -1,0 +1,76 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: vim
+    brew: [vim]
+    pacman: [vim]
+    links:
+      - { src: vimrc, dest: ~/.vimrc }
+      - { src: vim, dest: ~/.vim }
+
+- name: vim | Create package, colour and tmp folders
+  ansible.builtin.file:
+    path: "~/.vim/{{ item }}"
+    state: directory
+  loop:
+    - pack/packages/start
+    - colors
+    - tmp
+
+# TODO: Try more packages until all the comments are gone!
+- name: vim | Define package names
+  ansible.builtin.set_fact:
+    vim_packages:
+      #- name: "github.com/scrooloose/nerdtree"
+      - name: "github.com/ntpeters/vim-better-whitespace"
+      #- name: "github.com/pangloss/vim-javascript"
+      #- name: "github.com/tpope/vim-fugitive"
+      #- name: "github.com/tomlion/vim-solidity"
+      #- name: "github.com/nvie/vim-flake8"
+      #- name: "github.com/ekalinin/Dockerfile"
+      #- name: "github.com/junegunn/fzf"
+      #- name: "github.com/airblade/vim-gitgutter"
+        # Better Terraform syntax highlighting, and some auto `terraform fmt` features
+      - name: "github.com/hashivim/vim-terraform"
+    vim_colour_schemes:
+      - name: "github.com/chriskempson/base16-vim"
+        src: "colors/base16-tomorrow-night.vim"
+
+# Existing clones only get updated with `make update`
+- name: vim | Clone package repos
+  ansible.builtin.git:
+    repo: "https://{{ item.name }}.git"
+    dest: "{{ desktop_dir }}/src/{{ item.name }}"
+    version: master
+    force: true
+    update: "{{ update_git_repos | default(false) | bool }}"
+  loop: "{{ vim_packages + vim_colour_schemes }}"
+
+- name: vim | Apply some small improvements to vim colours
+  ansible.builtin.lineinfile:
+    path: "{{ desktop_dir }}/src/github.com/chriskempson/base16-vim/colors/base16-tomorrow-night.vim"
+    regexp: "{{ item.regex }}"
+    line: "{{ item.result }}"
+  loop:
+    - regex: ".*SpellBad.*"
+      result: 'call <sid>hi("SpellBad",     "", "", "", s:cterm00, "undercurl", s:gui08)'
+    - regex: ".*SpellLocal.*"
+      result: 'call <sid>hi("SpellLocal",   "", "", "", s:cterm00, "undercurl", s:gui0C)'
+    - regex: ".*SpellCap.*"
+      result: 'call <sid>hi("SpellCap",     "", "", "", s:cterm00, "undercurl", s:gui0D)'
+    - regex: ".*SpellRare.*"
+      result: 'call <sid>hi("SpellRare",    "", "", "", s:cterm00, "undercurl", s:gui0E)'
+
+- name: vim | Link packages
+  ansible.builtin.file:
+    src: "{{ desktop_dir }}/src/{{ item.name }}"
+    dest: "~/.vim/pack/packages/start/{{ item.name.rsplit('/', 1)[1] }}"
+    state: link
+  loop: "{{ vim_packages }}"
+
+- name: vim | Link colours
+  ansible.builtin.file:
+    src: "{{ desktop_dir }}/src/{{ item.name }}/{{ item.src }}"
+    dest: "~/.vim/colors/{{ item.src.rsplit('/', 1)[1] }}"
+    state: link
+  loop: "{{ vim_colour_schemes }}"

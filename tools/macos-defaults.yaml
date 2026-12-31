@@ -1,0 +1,55 @@
+---
+# System settings that can be scripted. GUI-only settings stay in the Confluence page.
+- name: macos-defaults | Dock
+  community.general.osx_defaults:
+    domain: com.apple.dock
+    key: "{{ item.key }}"
+    type: "{{ item.type }}"
+    value: "{{ item.value }}"
+  loop:
+    - { key: autohide, type: bool, value: true }
+    - { key: launchanim, type: bool, value: false }
+    - { key: show-recents, type: bool, value: false }
+    - { key: mru-spaces, type: bool, value: false }
+    - { key: mineffect, type: string, value: scale }
+    - { key: minimize-to-application, type: bool, value: true }
+    - { key: tilesize, type: float, value: 49 }
+  loop_control:
+    label: "{{ item.key }}"
+  notify: Restart Dock
+  when: mac_os
+
+- name: macos-defaults | Keyboard, scrolling and appearance
+  community.general.osx_defaults:
+    domain: NSGlobalDomain
+    key: "{{ item.key }}"
+    type: "{{ item.type }}"
+    value: "{{ item.value }}"
+  loop:
+    - { key: KeyRepeat, type: float, value: 2 }
+    - { key: InitialKeyRepeat, type: float, value: 15 }
+    - { key: ApplePressAndHoldEnabled, type: string, value: "0" }
+    - { key: com.apple.swipescrolldirection, type: bool, value: false }
+    - { key: AppleShowAllExtensions, type: bool, value: true }
+    - { key: AppleInterfaceStyle, type: string, value: Dark }
+    - { key: NSAutomaticDashSubstitutionEnabled, type: bool, value: false }
+    - { key: NSAutomaticQuoteSubstitutionEnabled, type: bool, value: false }
+    - { key: NSAutomaticPeriodSubstitutionEnabled, type: bool, value: false }
+  loop_control:
+    label: "{{ item.key }}"
+  when: mac_os
+
+- name: macos-defaults | Create the screenshots folder
+  ansible.builtin.file:
+    path: ~/shots
+    state: directory
+  when: mac_os
+
+- name: macos-defaults | Save screenshots to ~/shots
+  community.general.osx_defaults:
+    domain: com.apple.screencapture
+    key: location
+    type: string
+    value: "{{ ansible_facts['env']['HOME'] }}/shots"
+  notify: Restart SystemUIServer
+  when: mac_os

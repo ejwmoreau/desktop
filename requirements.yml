@@ -1,0 +1,6 @@
+---
+# community.general ships with the `ansible` package (Homebrew and pacman), so only the
+# AUR module is needed. Installed from GitHub so bootstrap doesn't depend on Galaxy being up.
+collections:
+  - name: https://github.com/kewlfft/ansible-aur.git
+    type: git

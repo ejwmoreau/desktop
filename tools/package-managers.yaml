@@ -1,0 +1,14 @@
+---
+# Homebrew itself is installed by bin/bootstrap.sh
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: package-managers
+    brew: [ansible]
+    pacman: [ansible, git, base-devel]
+
+- name: package-managers | Install yay (AUR helper)
+  kewlfft.aur.aur:
+    name: yay
+    use: makepkg
+    state: present
+  when: linux

@@ -1,0 +1,14 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: docker
+    brew_casks: [docker-desktop]
+    pacman: [docker, docker-compose, docker-buildx]
+
+# Enabling the socket allows systemd to delay starting docker until it's needed
+- name: docker | Enable the Docker socket
+  become: true
+  ansible.builtin.systemd:
+    name: docker.socket
+    enabled: true
+  when: linux

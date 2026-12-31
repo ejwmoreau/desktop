@@ -1,0 +1,8 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: ide
+    brew_casks: [intellij-idea, jetbrains-toolbox]
+    aur: [intellij-idea-ultimate-edition, jetbrains-toolbox]
+    links:
+      - { src: ideavimrc, dest: ~/.ideavimrc }

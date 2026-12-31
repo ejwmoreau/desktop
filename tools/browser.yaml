@@ -1,0 +1,7 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: browser
+    brew_casks: [firefox@developer-edition]
+    pacman: [firefox]
+    aur: [google-chrome]

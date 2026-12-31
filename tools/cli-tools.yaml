@@ -1,0 +1,6 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: cli-tools
+    brew: [ripgrep, the_silver_searcher, jq, yq, jd, tree, htop, watch]
+    pacman: [ripgrep, the_silver_searcher, jq, go-yq, tree, htop, procps-ng]

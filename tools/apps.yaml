@@ -1,0 +1,7 @@
+---
+# Cross-platform desktop apps that don't need any config
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: apps
+    brew_casks: [obsidian]
+    pacman: [obsidian]

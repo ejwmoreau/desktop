@@ -1,0 +1,29 @@
+---
+# macOS tiling window manager (the Linux equivalent is i3)
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: aerospace
+    brew_taps: [nikitabobko/tap]
+    brew_casks: [nikitabobko/tap/aerospace]
+    links:
+      - { src: config/aerospace, dest: ~/.config/aerospace, os: mac }
+
+# https://nikitabobko.github.io/AeroSpace/guide#a-note-on-mission-control
+- name: aerospace | Group windows by app in Mission Control
+  community.general.osx_defaults:
+    domain: com.apple.dock
+    key: expose-group-apps
+    type: bool
+    value: true
+  notify: Restart Dock
+  when: mac_os
+
+# https://nikitabobko.github.io/AeroSpace/guide#a-note-on-displays-have-separate-spaces
+- name: aerospace | Turn off "Displays have separate Spaces"
+  community.general.osx_defaults:
+    domain: com.apple.spaces
+    key: spans-displays
+    type: bool
+    value: true
+  notify: Restart SystemUIServer
+  when: mac_os

@@ -1,0 +1,61 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: media
+    brew: [spicetify-cli, ffmpeg, imagemagick, tesseract, yt-dlp]
+    brew_casks: [spotify]
+    pacman: [ffmpeg, imagemagick, tesseract, yt-dlp]
+    aur: [spotify, spicetify-cli]
+
+# Blocks ads and hides the Premium upsells: https://github.com/rxri/spicetify-extensions/tree/main/adblock
+- name: media | Create the spicetify extensions folder
+  ansible.builtin.file:
+    path: ~/.config/spicetify/Extensions
+    state: directory
+
+- name: media | Check for the spicetify adblock extension
+  ansible.builtin.stat:
+    path: ~/.config/spicetify/Extensions/adblock.js
+  register: spicetify_adblock_file
+
+# Only re-downloaded with `make update`
+- name: media | Download the spicetify adblock extension
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/rxri/spicetify-extensions/refs/heads/main/adblock/adblock.js
+    dest: ~/.config/spicetify/Extensions/adblock.js
+    force: true
+  register: spicetify_adblock_download
+  when: not spicetify_adblock_file.stat.exists or (update_git_repos | default(false) | bool)
+
+- name: media | Read enabled spicetify extensions
+  ansible.builtin.command: spicetify config extensions
+  register: spicetify_extensions
+  changed_when: false
+  check_mode: false
+
+- name: media | Enable the spicetify adblock extension
+  ansible.builtin.command: spicetify config extensions adblock.js
+  register: spicetify_adblock_enable
+  when: "'adblock.js' not in spicetify_extensions.stdout_lines"
+
+# spicetify can only patch Spotify once Spotify has been opened (and created its prefs file)
+- name: media | Check whether Spotify has been opened
+  ansible.builtin.stat:
+    path: "{{ '~/Library/Application Support/Spotify/prefs' if mac_os else '~/.config/spotify/prefs' }}"
+  register: spotify_prefs
+
+- name: media | Apply spicetify to Spotify
+  ansible.builtin.shell: |
+    if grep -qE '^version += +[^ ]' ~/.config/spicetify/config-xpui.ini; then
+      spicetify apply
+    else
+      spicetify backup apply
+    fi
+  when:
+    - spotify_prefs.stat.exists
+    - spicetify_adblock_download is changed or spicetify_adblock_enable is changed
+
+- name: media | Record manual step if Spotify hasn't been opened yet
+  ansible.builtin.set_fact:
+    manual_steps: "{{ manual_steps + ['spicetify: open Spotify once, then re-run `make tool=media` to apply the adblock extension'] }}"
+  when: not spotify_prefs.stat.exists

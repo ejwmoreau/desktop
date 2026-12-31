@@ -34,10 +34,10 @@
   * `brew update`
   * `brew upgrade`
   * `brew upgrade --cask --greedy` (to upgrade all the casks, including ones that don't have a "version")
-* `spicetify` install & setup
-  * https://formulae.brew.sh/formula/spicetify-cli
-  * Adblock extension: https://github.com/rxri/spicetify-extensions/blob/main/adblock/README.md
-    * `spicetify_force` takes care of updating the extension
+* Replace Alfred with a launcher that doesn't need a licence (then update `tools/mac-utilities.yaml`)
+  * Raycast (`brew install --cask raycast`) is free for the core launcher; only Raycast Pro (AI, cloud sync, etc.) is paid
+  * Check it covers what I use Alfred for (app launching, hidden menu bar icon, Alfred Modern Dark-style theme)
+  * Other options: Spotlight (built-in, improved in newer macOS versions)
 
 ### Adding to Ansible
 

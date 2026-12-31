@@ -1,0 +1,17 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: kitty
+    brew_casks: [kitty, font-anonymous-pro]
+    pacman: [kitty, ttf-anonymous-pro]
+    links:
+      - { src: config/kitty, dest: ~/.config/kitty }
+    notes:
+      - "kitty (macOS): System Settings > Privacy & Security > App Management > allow Kitty, so brew upgrades are less disruptive"
+
+- name: kitty | Hide the macOS "Last login" banner
+  ansible.builtin.copy:
+    content: ""
+    dest: ~/.hushlogin
+    force: false
+  when: mac_os

@@ -1,0 +1,5 @@
+---
+- name: Remaining manual steps
+  ansible.builtin.debug:
+    var: manual_steps
+  when: manual_steps | length > 0

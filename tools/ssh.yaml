@@ -1,0 +1,16 @@
+---
+# Other repos (e.g. work-desktop) add hosts by linking files into ~/.ssh/config.d/
+- name: ssh | Create ~/.ssh/config.d
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - ~/.ssh
+    - ~/.ssh/config.d
+
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: ssh
+    links:
+      - { src: ssh/config, dest: ~/.ssh/config }

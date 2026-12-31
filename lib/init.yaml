@@ -1,0 +1,16 @@
+---
+- name: Gather minimal facts (OS, environment)
+  ansible.builtin.setup:
+    gather_subset:
+      - '!all'
+
+# Uses `default()` so facts accumulate when several playbooks run together (e.g. `make drift`)
+- name: Set OS facts and initialise shared lists
+  ansible.builtin.set_fact:
+    mac_os: "{{ ansible_facts['system'] == 'Darwin' }}"
+    linux: "{{ ansible_facts['system'] == 'Linux' }}"
+    current_os: "{{ 'mac' if ansible_facts['system'] == 'Darwin' else 'linux' }}"
+    manual_steps: "{{ manual_steps | default([]) }}"
+    declared_brew: "{{ declared_brew | default([]) }}"
+    declared_casks: "{{ declared_casks | default([]) }}"
+    declared_linux: "{{ declared_linux | default([]) }}"

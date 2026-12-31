@@ -1,7 +1,0 @@
----
-- include_tasks: brew.yaml
-  when: mac_os
-- include_tasks: pacman.yaml
-  when: linux
-- include_tasks: yay.yaml
-  when: linux

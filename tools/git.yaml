@@ -1,0 +1,11 @@
+---
+# Work-specific settings (email, Stash/Bitbucket URLs) live in work-desktop's
+# ~/.gitconfig_work, which home/gitconfig includes when it exists
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: git
+    brew: [git-delta, diff-so-fancy, git-lfs]
+    pacman: [git, git-delta, diff-so-fancy, git-lfs]
+    links:
+      - { src: gitconfig, dest: ~/.gitconfig }
+      - { src: gitignore, dest: ~/.gitignore }

@@ -1,0 +1,77 @@
+---
+# Installs a tool's packages and links its config, on macOS and Arch Linux.
+# Import it from a tools/<name>.yaml file, passing any of these vars:
+#
+#   tool:       name of the tool, used in task names (required)
+#   brew_taps:  Homebrew taps (macOS)
+#   brew:       Homebrew formulae (macOS)
+#   brew_casks: Homebrew casks (macOS)
+#   pacman:     pacman packages (Arch)
+#   aur:        AUR packages, installed with yay (Arch)
+#   links:      symlinks into the repo's home/ folder:
+#               [{src: <path under home/>, dest: <target>, os: mac|linux (optional)}]
+#   notes:      manual steps to print at the end of the run
+#
+# Anything bespoke goes in the tool file itself, after the import.
+
+- name: "{{ tool }} | Tap Homebrew repos"
+  community.general.homebrew_tap:
+    name: "{{ brew_taps }}"
+  when: mac_os and brew_taps is defined
+
+- name: "{{ tool }} | Install Homebrew formulae"
+  community.general.homebrew:
+    name: "{{ brew }}"
+    state: present
+  when: mac_os and brew is defined
+
+- name: "{{ tool }} | Install Homebrew casks"
+  community.general.homebrew_cask:
+    name: "{{ brew_casks }}"
+    state: present
+  when: mac_os and brew_casks is defined
+
+- name: "{{ tool }} | Install pacman packages"
+  community.general.pacman:
+    name: "{{ pacman }}"
+    state: present
+  become: true
+  when: linux and pacman is defined
+
+- name: "{{ tool }} | Install AUR packages"
+  kewlfft.aur.aur:
+    name: "{{ aur }}"
+    use: yay
+    state: present
+  when: linux and aur is defined
+
+- name: "{{ tool }} | Create parent folders for links"
+  ansible.builtin.file:
+    path: "{{ item.dest | dirname }}"
+    state: directory
+  loop: "{{ links | default([]) }}"
+  loop_control:
+    label: "{{ item.dest | dirname }}"
+  when: item.os | default(current_os) == current_os
+
+- name: "{{ tool }} | Link config"
+  ansible.builtin.file:
+    src: "{{ repo_home }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    state: link
+  loop: "{{ links | default([]) }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  when: item.os | default(current_os) == current_os
+
+- name: "{{ tool }} | Record manual steps"
+  ansible.builtin.set_fact:
+    manual_steps: "{{ manual_steps + notes }}"
+  when: notes is defined
+
+- name: "{{ tool }} | Record declared packages (for make drift)"
+  ansible.builtin.set_fact:
+    declared_brew: "{{ declared_brew + (brew | default([])) }}"
+    declared_casks: "{{ declared_casks + (brew_casks | default([])) }}"
+    declared_linux: "{{ declared_linux + (pacman | default([])) + (aur | default([])) }}"
+  tags: drift

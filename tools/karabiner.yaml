@@ -1,0 +1,9 @@
+---
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: karabiner
+    brew_casks: [karabiner-elements]
+    links:
+      - src: config/karabiner/assets/complex_modifications
+        dest: ~/.config/karabiner/assets/complex_modifications
+        os: mac

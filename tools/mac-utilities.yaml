@@ -1,0 +1,28 @@
+---
+# Small macOS-only utilities (menu bar apps, input devices, battery, etc.)
+- import_tasks: "{{ desktop_dir }}/lib/tool.yaml"
+  vars:
+    tool: mac-utilities
+    brew_taps: [dimentium/autoraise, grishka/grishka]
+    brew: [dimentium/autoraise/autoraise]
+    brew_casks:
+      - alfred
+      - alt-tab
+      - aldente
+      - bluesnooze
+      - hiddenbar
+      - linearmouse
+      - meetingbar
+      - shortcutdetective
+      - logitune
+      - wifiman
+      - grishka/grishka/neardrop
+    notes:
+      - "Alfred: licence from https://hello.atlassian.net/wiki/spaces/WPT/pages/230598311/Alfred+5"
+      - "Amphetamine: install from IT's Self Service app"
+
+- name: mac-utilities | Start AutoRaise (focus follows mouse)
+  ansible.builtin.command: brew services start autoraise
+  args:
+    creates: ~/Library/LaunchAgents/homebrew.mxcl.autoraise.plist
+  when: mac_os
