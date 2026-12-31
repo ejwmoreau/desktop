@@ -44,3 +44,9 @@
 
     - name: Restart SystemUIServer
       ansible.builtin.command: killall SystemUIServer
+
+    - name: Restart Finder
+      ansible.builtin.command: killall Finder
+
+    - name: Reload keyboard shortcuts
+      ansible.builtin.command: /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u

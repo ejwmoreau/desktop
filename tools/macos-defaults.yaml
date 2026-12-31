@@ -14,6 +14,7 @@
     - { key: mineffect, type: string, value: scale }
     - { key: minimize-to-application, type: bool, value: true }
     - { key: tilesize, type: float, value: 49 }
+    - { key: enterMissionControlByTopWindowDrag, type: bool, value: false }
   loop_control:
     label: "{{ item.key }}"
   notify: Restart Dock
@@ -35,9 +36,59 @@
     - { key: NSAutomaticDashSubstitutionEnabled, type: bool, value: false }
     - { key: NSAutomaticQuoteSubstitutionEnabled, type: bool, value: false }
     - { key: NSAutomaticPeriodSubstitutionEnabled, type: bool, value: false }
+    - { key: NSAutomaticSpellingCorrectionEnabled, type: bool, value: false }
+    - { key: WebAutomaticSpellingCorrectionEnabled, type: bool, value: false }
+    - { key: NSAutomaticCapitalizationEnabled, type: bool, value: false }
+    - { key: NSAutomaticInlinePredictionEnabled, type: bool, value: false }
   loop_control:
     label: "{{ item.key }}"
   when: mac_os
+
+- name: macos-defaults | Only reveal the desktop on wallpaper click in Stage Manager
+  community.general.osx_defaults:
+    domain: com.apple.WindowManager
+    key: EnableStandardClickToShowDesktop
+    type: bool
+    value: false
+  when: mac_os
+
+- name: macos-defaults | Hide all desktop icons (files and drives)
+  community.general.osx_defaults:
+    domain: "{{ item.domain }}"
+    key: "{{ item.key }}"
+    type: bool
+    value: "{{ item.value }}"
+  loop:
+    - { domain: com.apple.WindowManager, key: StandardHideDesktopIcons, value: true }
+    - { domain: com.apple.finder, key: ShowHardDrivesOnDesktop, value: false }
+    - { domain: com.apple.finder, key: ShowExternalHardDrivesOnDesktop, value: false }
+    - { domain: com.apple.finder, key: ShowRemovableMediaOnDesktop, value: false }
+    - { domain: com.apple.finder, key: ShowMountedServersOnDesktop, value: false }
+  loop_control:
+    label: "{{ item.domain }} {{ item.key }}"
+  notify: Restart Finder
+  when: mac_os
+
+- name: macos-defaults | Read the Mission Control shortcut
+  ansible.builtin.command: >-
+    /usr/libexec/PlistBuddy -c "Print :AppleSymbolicHotKeys:32:value:parameters"
+    "{{ ansible_facts['env']['HOME'] }}/Library/Preferences/com.apple.symbolichotkeys.plist"
+  register: mission_control_shortcut
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: mac_os
+
+# Parameters are: character ('q'), key code (Q), modifiers (Cmd)
+- name: macos-defaults | Bind Cmd+Q to Mission Control, to stop accidentally quitting apps
+  ansible.builtin.command: >-
+    defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add 32
+    '<dict><key>enabled</key><true/><key>value</key><dict><key>type</key><string>standard</string>
+    <key>parameters</key><array><integer>113</integer><integer>12</integer><integer>1048576</integer></array></dict></dict>'
+  notify: Reload keyboard shortcuts
+  when:
+    - mac_os
+    - mission_control_shortcut.stdout | regex_findall('\d+') != ['113', '12', '1048576']
 
 - name: macos-defaults | Create the screenshots folder
   ansible.builtin.file:
