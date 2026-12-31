@@ -47,6 +47,30 @@
     * It might be best to try and only edit the config file from now on, so it always loads the settings from there
   * https://github.com/ianyh/Amethyst/blob/development/.amethyst.sample.yml
 
+## Arch Linux rebuild (for the new personal PC)
+
+The playbook was restructured into `site.yaml` + `tools/*.yaml` + `lib/tool.yaml` (Dec 2026). The Arch side is
+written but untested, and the old laptop-specific Arch config hasn't been migrated yet:
+
+* `roles/` - Legacy Arch tasks, no longer wired into `site.yaml`. Convert what's still wanted into `tools/*.yaml`
+  (they still use the old vendored `yay` module; use `aur:` in `lib/tool.yaml`, or `kewlfft.aur.aur`, instead)
+  * `roles/io/tasks/*` (backlight, bluetooth, gpu, internet, power-management, sound, ssd, udev)
+  * `roles/applications/tasks/*` (autorandr, bash, grub, i3, internet-usage, kernel-modules-hook, lightdm, linux-base,
+    notifications, paprika, redshift, rofi, systemd, xorg)
+  * `roles/package-manager/tasks/pacman.yaml` & `yay.yaml`
+* `etc/` - System config for the old laptop (bbswitch, TLP, Intel X11, lightdm backgrounds, grub, logind, udev)
+* `home/` Linux-only config: `config/{i3,i3status,rofi,dunst,autorandr,redshift}`, `Xresources`, `xprofile`, `xsession`,
+  `dmrc`, `config/xautocfg.cfg`
+* `home/bin/` Linux-only scripts: `bluetooth_battery`, `brightness`, `bt`, `check_battery`, `restart-*`, `screenlock`,
+  `volume`, `rebind_dock_usb`, `i3_get_window_props`, `pacsize`, `unlock-event-script`, `calendar_status`,
+  `prettify_calendar_notifications`
+* `tools/*.yaml` - Check the `pacman:` / `aur:` package names on the first Arch run
+* `tools/flameshot.yaml` - The Linux `savePath` step edits the tracked `flameshot.ini`; use a per-OS config instead
+* `home/zshrc` - Uses `brew --prefix` (antidote, sdkman), the Homebrew coreutils `gnubin` path and the Homebrew `nvm` path
+* `home/gitconfig` - No `user.email` without work-desktop's `~/.gitconfig_work`; add a personal email (or a
+  `~/.gitconfig_local` include) for the personal PC
+* Re-add a container test for the Arch setup (the old `Dockerfile` + `make test` were removed)
+
 ## Linux
 
 * Change login logos to Arch logo
